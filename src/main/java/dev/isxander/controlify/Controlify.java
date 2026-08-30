@@ -7,7 +7,6 @@ import dev.isxander.controlify.bindings.ControlifyBindApiImpl;
 import dev.isxander.controlify.bindings.ControlifyBindings;
 import dev.isxander.controlify.bindings.defaults.DefaultBindManager;
 import dev.isxander.controlify.compatibility.ControlifyCompat;
-import dev.isxander.controlify.config.GlobalSettings;
 import dev.isxander.controlify.controller.*;
 import dev.isxander.controlify.controller.id.ControllerTypeManager;
 import dev.isxander.controlify.controller.input.ControllerState;
@@ -62,6 +61,9 @@ import static dev.isxander.controlify.utils.ControllerUtils.wrapControllerError;
 public class Controlify implements ControlifyApi {
     private static Controlify instance = null;
 
+    // Supermarket policy: controller activity must never suppress touch, mouse, or keyboard input.
+    private static final InputMode CONTROLLER_INPUT_MODE = InputMode.MIXED;
+
     private Minecraft minecraft = null;
 
     private ControllerManager controllerManager;
@@ -82,12 +84,10 @@ public class Controlify implements ControlifyApi {
 
     private ControllerHIDService controllerHIDService;
 
-    private CompletableFuture<Boolean> nativeOnboardingFuture = null;
+    private CompletableFuture<Boolean> nativeInitializationFuture = null;
 
     private final ControlifyConfig config = new ControlifyConfig(this);
 
-    private final Queue<ControllerSetupWizard> setupWizards = new ArrayDeque<>();
-    private ControllerSetupWizard currentSetupWizard = null;
     private boolean hasDiscoveredControllers = false;
 
     private int consecutiveInputSwitches = 0;
@@ -184,7 +184,7 @@ public class Controlify implements ControlifyApi {
         config().load();
 
         ControlifyEvents.CONTROLLER_CONNECTED.register(event -> this.onControllerAdded(
-                event.controller(), event.hotplugged(), event.newController()));
+                event.controller(), event.hotplugged()));
         ControlifyEvents.CONTROLLER_DISCONNECTED.register(event -> this.onControllerRemoved(event.controller()));
 
         ControlifyBindings.registerModdedBindings();
@@ -245,12 +245,10 @@ public class Controlify implements ControlifyApi {
 
         if (!connectedToCef) {
             CUtil.LOGGER.error("Controlify could not connect to CEF debugger instance. Decky is probably not installed.");
-            InitialScreenRegistryDuck.registerInitialScreen(SteamDeckAlerts::createDeckyRequiredWarning);
         }
 
         if (SteamDeckUtil.DECK_MODE == SteamDeckMode.DESKTOP_MODE) {
             CUtil.LOGGER.warn("Controlify is running in SteamOS desktop mode.");
-            InitialScreenRegistryDuck.registerInitialScreen(SteamDeckAlerts::createDesktopModeWarning);
         }
 
         if (connectedToCef && SteamDeckUtil.DECK_MODE == SteamDeckMode.GAMING_MODE) {
@@ -324,7 +322,7 @@ public class Controlify implements ControlifyApi {
         probeMode = false;
         finishedInit = true;
 
-        return askNatives().whenComplete((loaded, th) -> UnhandledCompletableFutures.run(() -> {
+        return loadBundledNatives().whenComplete((loaded, th) -> UnhandledCompletableFutures.run(() -> {
             CUtil.LOGGER.log("Finishing Controlify init...");
 
             if (!loaded) {
@@ -368,40 +366,12 @@ public class Controlify implements ControlifyApi {
      *
      * @param controller the new controller
      * @param hotplugged if this was a result of hotplugging
-     * @param newController if this controller has never been seen before
      */
-    private void onControllerAdded(ControllerEntity controller, boolean hotplugged, boolean newController) {
-        ControllerSetupWizard wizard = new ControllerSetupWizard();
-
-        wizard.addStage(() -> SubmitUnknownControllerScreen.canSubmit(controller), nextScreen -> new SubmitUnknownControllerScreen(controller, nextScreen));
-
-        boolean calibrated = controller.input().map(input -> input.config().config().deadzonesCalibrated).orElse(false)
-                || controller.gyro().map(gyro -> gyro.config().config().calibrated).orElse(false);
-
+    private void onControllerAdded(ControllerEntity controller, boolean hotplugged) {
         // Only auto-select a newly plugged-in controller if it's the preferred one, or if the user hasn't set one yet.
         if (hotplugged && getCurrentController().isEmpty() && (config().currentControllerUid() == null || controller.uid().equals(config().currentControllerUid()))) {
             this.setCurrentController(controller, true);
         }
-
-        wizard.addStage(
-                () -> {
-                    Optional<InputComponent> inputOpt = controller.input();
-                    if (inputOpt.isPresent()) {
-                        InputComponent input = inputOpt.get();
-                        return !input.isDefinitelyGamepad() && input.confObj().mapping == null;
-                    }
-                    return false;
-                },
-                nextScreen -> new AskToMapControllerScreen(controller, nextScreen)
-        );
-        wizard.addStage(
-                () -> !calibrated,
-                nextScreen -> new ControllerCalibrationScreen(controller, nextScreen)
-        );
-        wizard.addStage(
-                () -> controller.dualSense().isPresent() && controller.bluetooth().map(bt -> !bt.confObj().dontShowWarningAgain).orElse(false),
-                nextScreen -> new BluetoothWarningScreen(controller.bluetooth().orElseThrow(), nextScreen)
-        );
 
         if (hotplugged) {
             ToastUtils.sendToast(
@@ -420,7 +390,6 @@ public class Controlify implements ControlifyApi {
             config().saveIfDirty();
         }
 
-        setupWizards.add(wizard);
     }
 
     /**
@@ -443,65 +412,14 @@ public class Controlify implements ControlifyApi {
     }
 
     /**
-     * Asks the user if they want to download the SDL3 library,
-     * or initialises it if it hasn't been already.
-     * If the user has already been asked and SDL is already initialised,
-     * a completed future is returned.
-     * The future is completed once the user has made their choice and SDL
-     * has been downloaded and initialised (or not).
+     * Loads the SDL3 library bundled in the offline distribution.
+     * Falls back to GLFW without interrupting the player if the bundled native cannot load.
      */
-    public CompletableFuture<Boolean> askNatives() {
-        // if the future already exists, just return it
-        if (nativeOnboardingFuture != null)
-            return nativeOnboardingFuture;
-
-        GlobalSettings settings = config().globalSettings();
-
-        // try offline load without asking permission (because nothing is downloaded)
-        if ((!settings.vibrationOnboarded || settings.loadVibrationNatives) && SDL3NativesManager.tryOfflineLoadAndStart()) {
-            settings.vibrationOnboarded = true;
-            settings.loadVibrationNatives = true;
-            config().setDirty();
-
-            return nativeOnboardingFuture = CompletableFuture.completedFuture(true);
+    private CompletableFuture<Boolean> loadBundledNatives() {
+        if (nativeInitializationFuture == null) {
+            nativeInitializationFuture = SDL3NativesManager.loadBundledAndStart();
         }
-
-        // just say no if the platform doesn't support it
-        if (!SDL3NativesManager.isSupportedOnThisPlatform()) {
-            CUtil.LOGGER.warn("SDL is not supported on this platform. Platform: {}", SDL3NativesManager.Target.CURRENT);
-            nativeOnboardingFuture = new CompletableFuture<>();
-            minecraft.setScreen(new NoSDLScreen(() -> nativeOnboardingFuture.complete(false), minecraft.screen));
-            return nativeOnboardingFuture;
-        }
-
-        // the user has already been asked, initialise SDL if necessary
-        // and return a completed future
-        if (config().globalSettings().vibrationOnboarded) {
-            if (config().globalSettings().loadVibrationNatives) {
-                return nativeOnboardingFuture = SDL3NativesManager.maybeLoad();
-            }
-            // micro-optimization. no need to create a new future every time. use the first not null check
-            return nativeOnboardingFuture = CompletableFuture.completedFuture(false);
-        }
-
-        nativeOnboardingFuture = new CompletableFuture<>();
-
-        // open the SDL onboarding screen. complete the future when the user has made their choice
-        InitialScreenRegistryDuck.registerInitialScreen(runnable -> new SDLOnboardingScreen(
-                runnable,
-                answer -> {
-                    if (answer) {
-                        SDL3NativesManager.maybeLoad().whenComplete((loaded, th) -> {
-                            if (th != null) nativeOnboardingFuture.completeExceptionally(th);
-                            else nativeOnboardingFuture.complete(loaded);
-                        });
-                    } else {
-                        nativeOnboardingFuture.complete(false);
-                    }
-                }
-        ));
-
-        return nativeOnboardingFuture;
+        return nativeInitializationFuture;
     }
 
     /**
@@ -509,17 +427,6 @@ public class Controlify implements ControlifyApi {
      * In Controlify's current state, only the current controller is ticked.
      */
     public void tick(Minecraft client) {
-        if (minecraft.getOverlay() == null) {
-            if (currentSetupWizard != null && currentSetupWizard.isDone()) {
-                currentSetupWizard = null;
-            }
-
-            if (!setupWizards.isEmpty() && !(minecraft.screen instanceof DontInteruptScreen)) {
-                currentSetupWizard = setupWizards.poll();
-                minecraft.setScreen(currentSetupWizard.start(minecraft.screen));
-            }
-        }
-
         boolean outOfFocus = !config().globalSettings().outOfFocusInput && !client.isWindowActive();
 
         this.thisTickContexts = BindContext.REGISTRY.stream()
@@ -583,7 +490,7 @@ public class Controlify implements ControlifyApi {
             minecraft.getFramerateLimitTracker().onInputReceived();
 
             if (!this.currentInputMode().isController()) {
-                this.setInputMode(input.confObj().mixedInput ? InputMode.MIXED : InputMode.CONTROLLER);
+                this.setInputMode(CONTROLLER_INPUT_MODE);
 
                 return; // don't process input if this is changing mode.
             }
@@ -657,10 +564,8 @@ public class Controlify implements ControlifyApi {
         this.inGameInputHandler = new InGameInputHandler(controller);
         ControllerPlayerMovement.ensureCorrectInput(minecraft.player);
 
-        if (controller.input().map(input -> input.config().config().mixedInput).orElse(false))
-            setInputMode(InputMode.MIXED);
-        else if (changeInputMode)
-            setInputMode(InputMode.CONTROLLER);
+        if (changeInputMode)
+            setInputMode(CONTROLLER_INPUT_MODE);
 
         config().saveIfDirty();
     }

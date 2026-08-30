@@ -334,17 +334,8 @@ public class ControllerConfigScreenFactory {
     }
 
     private ConfigCategory createAdvancedCategory(ControllerEntity controller) {
-        Optional<InputComponent> input = controller.input();
-
         ConfigCategory.Builder builder = ConfigCategory.createBuilder()
                 .name(Component.translatable("controlify.config.category.advanced"));
-
-        input.ifPresent(inputComponent -> builder.option(Option.<Boolean>createBuilder()
-                .name(Component.translatable("controlify.gui.mixed_input"))
-                .description(OptionDescription.of(Component.translatable("controlify.gui.mixed_input.tooltip")))
-                .binding(inputComponent.defObj().mixedInput, () -> inputComponent.confObj().mixedInput, v -> inputComponent.confObj().mixedInput = v)
-                .controller(TickBoxControllerBuilder::create)
-                .build()));
 
         makeVibrationGroup(controller).ifPresent(builder::group);
         makeGyroGroup(controller).ifPresent(builder::group);

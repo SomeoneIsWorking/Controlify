@@ -3,14 +3,12 @@ package dev.isxander.controlify.mixins.core;
 import dev.isxander.controlify.Controlify;
 import dev.isxander.controlify.api.ControlifyApi;
 import dev.isxander.controlify.controllermanager.ControllerManager;
-import dev.isxander.controlify.utils.InitialScreenRegistryDuck;
 import dev.isxander.controlify.utils.MouseMinecraftCallNotifier;
 import dev.isxander.controlify.utils.animation.impl.Animator;
 import net.minecraft.CrashReport;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.gui.screens.Screen;
-import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -19,15 +17,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.io.File;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.function.Function;
-
 @Mixin(Minecraft.class)
-public abstract class MinecraftMixin implements InitialScreenRegistryDuck {
-    @Shadow public abstract void setScreen(@Nullable Screen screen);
-
+public abstract class MinecraftMixin {
     //? if >=1.21.2 {
     @Shadow public abstract net.minecraft.client.DeltaTracker getDeltaTracker();
     //?} elif >1.20.6 {
@@ -42,7 +33,6 @@ public abstract class MinecraftMixin implements InitialScreenRegistryDuck {
     *///?}
 
     @Shadow @Final public MouseHandler mouseHandler;
-    @Shadow @Nullable public Screen screen;
 
     //? if >1.20.1 {
     @Shadow
@@ -61,9 +51,6 @@ public abstract class MinecraftMixin implements InitialScreenRegistryDuck {
         Minecraft.crash(filled);
     }
     *///?}
-
-    @Unique private final List<Function<Runnable, Screen>> initialScreenCallbacks = new ArrayList<>();
-    @Unique private boolean initialScreensHappened = false;
 
     // Ideally, this would be done in MouseHandler#releaseMouse, but moving
     // the mouse before the screen init is bad, because some mods (e.g. PuzzleLib)
@@ -136,14 +123,6 @@ public abstract class MinecraftMixin implements InitialScreenRegistryDuck {
         Animator.INSTANCE.tick(getTickDelta());
     }
 
-    /*? if >1.20.1 {*/
-    @Inject(method = "addInitialScreens", at = @At("TAIL"))
-    private void injectCustomInitialScreens(List<Function<Runnable, Screen>> output, CallbackInfo ci) {
-        output.addAll(initialScreenCallbacks);
-        initialScreensHappened = true;
-    }
-    /*?}*/
-
     @Unique
     private float getTickDelta() {
         /*? if >1.20.6 {*/
@@ -151,20 +130,5 @@ public abstract class MinecraftMixin implements InitialScreenRegistryDuck {
         /*?} else {*/
         /*return getDeltaFrameTime();
         *//*?}*/
-    }
-
-    @Override
-    public void controlify$registerInitialScreen(Function<Runnable, Screen> screenFactory) {
-        boolean doNow = initialScreensHappened;
-        /*? if <=1.20.1 {*/
-        /*doNow = true;
-        *//*?}*/
-
-        if (doNow) {
-            Screen lastScreen = this.screen;
-            setScreen(screenFactory.apply(() -> setScreen(lastScreen)));
-        } else {
-            initialScreenCallbacks.add(screenFactory);
-        }
     }
 }

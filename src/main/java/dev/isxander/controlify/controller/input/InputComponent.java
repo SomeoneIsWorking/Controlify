@@ -223,10 +223,9 @@ public class InputComponent implements ECSComponent, ConfigHolder<InputComponent
         public boolean isLCE = false;
 
         public Map<ResourceLocation, Float> deadzones = new Object2ObjectOpenHashMap<>();
-        public boolean deadzonesCalibrated = false;
+        // A conservative zero-deadzone default avoids interrupting first input with calibration UI.
+        public boolean deadzonesCalibrated = true;
         public boolean delayedCalibration = false;
-
-        public boolean mixedInput = false;
 
         public boolean keepDefaultBindings = false;
 
