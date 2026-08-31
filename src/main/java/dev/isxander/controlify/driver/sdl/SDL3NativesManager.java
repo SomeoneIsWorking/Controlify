@@ -8,7 +8,13 @@ import dev.isxander.sdl3java.api.version.SdlVersionConst;
 import dev.isxander.sdl3java.api.version.SdlVersionRecord;
 import dev.isxander.sdl3java.jna.SdlNativeLibraryLoader;
 import net.minecraft.Util;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
@@ -22,12 +28,11 @@ import static dev.isxander.sdl3java.api.version.SdlVersion.*;
 public class SDL3NativesManager {
     private static final String SDL3_VERSION = getJavaBindingsVersion() + "." + SdlVersionConst.SDL_COMMIT;
     private static final Map<Target, NativeFileInfo> NATIVE_LIBRARIES = Map.of(
-            new Target(Platform.WINDOWS, true, false), new NativeFileInfo("win32-x86-64", "windows-x86_64", "dll"),
-            new Target(Platform.WINDOWS, false, false), new NativeFileInfo("win32-x86", "window-x86", "dll"),
-            new Target(Platform.LINUX, true, false), new NativeFileInfo("linux-x86-64", "linux-x86_64", "so"),
-            new Target(Platform.LINUX, true, true), new NativeFileInfo("linux-aarch64", "linux-aarch64", "so"),
-            new Target(Platform.MAC, true, false), new NativeFileInfo("darwin-x86-64", "macos-universal", "dylib"),
-            new Target(Platform.MAC, true, true), new NativeFileInfo("darwin-aarch64", "macos-universal", "dylib")
+            new Target(Platform.WINDOWS, true, false), new NativeFileInfo("win32-x86-64", "SDL3.dll"),
+            new Target(Platform.LINUX, true, false), new NativeFileInfo("linux-x86-64", "libSDL3.so"),
+            new Target(Platform.LINUX, true, true), new NativeFileInfo("linux-aarch64", "libSDL3.so"),
+            new Target(Platform.MAC, true, false), new NativeFileInfo("darwin-x86-64", "libSDL3.dylib"),
+            new Target(Platform.MAC, true, true), new NativeFileInfo("darwin-aarch64", "libSDL3.dylib")
     );
     private static boolean loaded = false;
     private static boolean attemptedLoad = false;
@@ -58,17 +63,26 @@ public class SDL3NativesManager {
             throw new IllegalStateException("Tried to start offline mode but initialization already in progress.");
         }
 
-        String path = "SDL3";
+        Path path;
         if (CUtil.IS_POJAV_LAUNCHER) {
             logger.log("Detected PojavLauncher.");
             String nativesFolderName = System.getenv("POJAV_NATIVEDIR");
-            Path libsLocation = Path.of(nativesFolderName).toAbsolutePath();
-            path = libsLocation.resolve("libSDL3.so").toString();
+            if (nativesFolderName == null || nativesFolderName.isBlank()) {
+                logger.error("PojavLauncher did not provide POJAV_NATIVEDIR.");
+                return false;
+            }
+            path = Path.of(nativesFolderName).toAbsolutePath().resolve("libSDL3.so");
+        } else {
+            try {
+                path = extractBundledNative();
+            } catch (IOException e) {
+                logger.error("Failed to extract the bundled SDL3 native.", e);
+                return false;
+            }
         }
 
         try {
-            // TODO: this load is not checked by jar checksum - it could be getting it from an unknown source
-            SdlNativeLibraryLoader.loadLibSDL3FromFilePathNow(path);
+            SdlNativeLibraryLoader.loadLibSDL3FromFilePathNow(path.toString());
         } catch (UnsatisfiedLinkError e) {
             if (CUtil.IS_POJAV_LAUNCHER) {
                 logger.error("Failed to find SDL3, even though PojavLauncher should provide it. Is it up to date?");
@@ -92,6 +106,38 @@ public class SDL3NativesManager {
         return true;
     }
 
+    private static Path extractBundledNative() throws IOException {
+        NativeFileInfo library = NATIVE_LIBRARIES.get(Target.CURRENT);
+        if (library == null) {
+            throw new IOException("No bundled SDL3 native for " + Target.CURRENT.formatted());
+        }
+
+        Path destination = library.getNativePath();
+        Path staged = destination.resolveSibling(destination.getFileName() + ".staged");
+        Files.createDirectories(destination.getParent());
+        try (InputStream source = SDL3NativesManager.class.getResourceAsStream(library.resourcePath())) {
+            if (source == null) {
+                throw new IOException("Missing bundled SDL3 resource " + library.resourcePath());
+            }
+            Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING);
+        }
+        try {
+            try {
+                Files.move(
+                        staged,
+                        destination,
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING
+                );
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(staged, destination, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(staged);
+        }
+        return destination;
+    }
+
     /**
      * Initialises SDL3 after it has been loaded by JNA.
      */
@@ -107,7 +153,9 @@ public class SDL3NativesManager {
         SdlVersionRecord javaVersion = SDL_GetJavaBindingsVersion();
         logger.log("Loading SDL3 version: {}. Java bindings targeting: {}", nativesVersion, javaVersion);
         if (!nativesVersion.equals(javaVersion)) {
-            logger.warn("SDL3 NATIVE LIBRARY VERSION MISMATCH! Java bindings are targeting a different version of SDL3 than the loaded native library. This may cause issues.");
+            throw new IllegalStateException(
+                    "Bundled SDL3 version " + nativesVersion + " does not match Java bindings " + javaVersion
+            );
         }
 
         // initialise SDL with just joystick and gamecontroller subsystems
@@ -154,25 +202,20 @@ public class SDL3NativesManager {
             return NATIVE_LIBRARIES.containsKey(this);
         }
 
-        public String getArtifactName() {
-            NativeFileInfo file = NATIVE_LIBRARIES.get(this);
-            return "libsdl4j-natives-" + SDL3_VERSION + "-" + file.downloadSuffix + "." + file.fileExtension;
-        }
-
-        public String getArtifactMD5Name() {
-            return this.getArtifactName() + ".md5";
-        }
-
         public String formatted() {
             return platform().name() + " 64bit=" + is64Bit() + ";isARM=" + isARM();
         }
     }
 
-    public record NativeFileInfo(String folderName, String downloadSuffix, String fileExtension) {
+    public record NativeFileInfo(String folderName, String fileName) {
+        public String resourcePath() {
+            return "/" + folderName + "/" + fileName;
+        }
+
         public Path getNativePath() {
             return getSearchPath()
                     .resolve(folderName)
-                    .resolve("SDL3." + fileExtension);
+                    .resolve(fileName);
         }
 
         public Path getSearchPath() {

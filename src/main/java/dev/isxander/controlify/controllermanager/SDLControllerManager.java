@@ -23,7 +23,7 @@ import dev.isxander.controlify.utils.CUtil;
 import dev.isxander.controlify.utils.ControllerUtils;
 import dev.isxander.controlify.utils.log.ControlifyLogger;
 import dev.isxander.sdl3java.api.events.SDL_EventFilter;
-import dev.isxander.sdl3java.api.events.events.SDL_Event;
+import dev.isxander.sdl3java.api.events.SdlEventTypes.SDL_Event;
 import dev.isxander.sdl3java.api.gamepad.SDL_Gamepad;
 import dev.isxander.sdl3java.api.iostream.SDL_IOStream;
 import dev.isxander.sdl3java.api.joystick.SDL_Joystick;
@@ -76,12 +76,12 @@ public class SDLControllerManager extends AbstractControllerManager {
 
         while (SDL_PollEvent(event)) {
             switch (event.type) {
-                // On added, `which` refers to the device index
-                case SDL_EVENT_JOYSTICK_ADDED -> {
-                    SDL_JoystickID jid = event.jdevice.which;
-                    logger.validateIsTrue(jid != null, "event.jdevice.which was null during SDL_EVENT_JOYSTICK_ADDED event");
+                // SDL reports mapped controllers as gamepad events and unmapped devices as joystick events.
+                case SDL_EVENT_JOYSTICK_ADDED, SDL_EVENT_GAMEPAD_ADDED -> {
+                    SDL_JoystickID jid = eventControllerId(event);
+                    logger.validateIsTrue(jid != null, "controller id was null during an SDL add event");
 
-                    logger.debugLog("SDL event: Joystick added: {}", jid.intValue());
+                    logger.debugLog("SDL event: Controller added: {}", jid.intValue());
 
                     UniqueControllerID ucid = new SDLUniqueControllerID(jid);
 
@@ -95,12 +95,11 @@ public class SDLControllerManager extends AbstractControllerManager {
                     });
                 }
 
-                // On removed, `which` refers to the device instance ID
-                case SDL_EVENT_JOYSTICK_REMOVED -> {
-                    SDL_JoystickID jid = event.jdevice.which;
-                    logger.validateIsTrue(jid != null, "event.jdevice.which was null during SDL_EVENT_JOYSTICK_REMOVED event");
+                case SDL_EVENT_JOYSTICK_REMOVED, SDL_EVENT_GAMEPAD_REMOVED -> {
+                    SDL_JoystickID jid = eventControllerId(event);
+                    logger.validateIsTrue(jid != null, "controller id was null during an SDL remove event");
 
-                    logger.debugLog("SDL event: Joystick removed: {}", jid.intValue());
+                    logger.debugLog("SDL event: Controller removed: {}", jid.intValue());
 
                     getController(new SDLUniqueControllerID(jid))
                             .ifPresentOrElse(
@@ -245,6 +244,14 @@ public class SDLControllerManager extends AbstractControllerManager {
         return Optional.empty();
     }
 
+    private static SDL_JoystickID eventControllerId(SDL_Event event) {
+        return switch (event.type) {
+            case SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_REMOVED -> event.gdevice.which;
+            case SDL_EVENT_JOYSTICK_ADDED, SDL_EVENT_JOYSTICK_REMOVED -> event.jdevice.which;
+            default -> throw new IllegalArgumentException("not a controller device event: " + event.type);
+        };
+    }
+
     public record SDLUniqueControllerID(@NotNull SDL_JoystickID jid) implements UniqueControllerID {
         @Override
         public boolean equals(Object obj) {
@@ -268,6 +275,8 @@ public class SDLControllerManager extends AbstractControllerManager {
             switch (event.type) {
                 case SDL_EVENT_JOYSTICK_ADDED:
                 case SDL_EVENT_JOYSTICK_REMOVED:
+                case SDL_EVENT_GAMEPAD_ADDED:
+                case SDL_EVENT_GAMEPAD_REMOVED:
                     return true;
                 default:
                     return false;
