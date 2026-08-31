@@ -40,10 +40,18 @@ public abstract class AbstractRecipeBookScreenMixin
     private RecipeBookComponent<?> recipeBookComponent;
 
     @Override
-    public RecipeBookComponent<?> getRecipeBookComponent() {
+    public RecipeBookComponent<?> controlify$getRecipeBookComponent() {
         return recipeBookComponent;
     }
-    //?}
+    //?} else {
+    /*@Shadow(prefix = "controlify$shadow$")
+    public abstract RecipeBookComponent controlify$shadow$getRecipeBookComponent();
+
+    @Override
+    public RecipeBookComponent controlify$getRecipeBookComponent() {
+        return controlify$shadow$getRecipeBookComponent();
+    }
+    *///?}
 
     @Override
     public ScreenProcessor<?> screenProcessor() {
