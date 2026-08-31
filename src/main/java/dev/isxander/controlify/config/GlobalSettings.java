@@ -22,6 +22,7 @@ public class GlobalSettings {
             //? if april-fools-25
             /*,net.minecraft.client.gui.screens.unlocks.PlayerUnlocksScreen.class*/
     );
+    public List<Class<?>> focusNavigationScreens = new ArrayList<>();
 
     @SerializedName("keyboardMovement") public boolean alwaysKeyboardMovement = false;
     public List<String> keyboardMovementWhitelist = new ArrayList<>();
@@ -35,6 +36,11 @@ public class GlobalSettings {
     public boolean useEnhancedSteamDeckDriver = true;
 
     public Set<String> seenServers = new HashSet<>();
+
+    public boolean prefersFocusNavigation(Class<?> screenClass) {
+        return focusNavigationScreens.stream()
+                .anyMatch(type -> type.isAssignableFrom(screenClass));
+    }
 
     public boolean shouldUseKeyboardMovement() {
         ServerData server = Minecraft.getInstance().getCurrentServer();

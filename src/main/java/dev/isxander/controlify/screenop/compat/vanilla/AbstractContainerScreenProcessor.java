@@ -1,5 +1,6 @@
 package dev.isxander.controlify.screenop.compat.vanilla;
 
+import dev.isxander.controlify.Controlify;
 import dev.isxander.controlify.InputMode;
 import dev.isxander.controlify.api.ControlifyApi;
 import dev.isxander.controlify.bindings.ControlifyBindings;
@@ -257,6 +258,10 @@ public class AbstractContainerScreenProcessor<T extends AbstractContainerScreen<
 
     @Override
     public VirtualMouseBehaviour virtualMouseBehaviour() {
+        if (Controlify.instance().config().globalSettings()
+                .prefersFocusNavigation(screen.getClass())) {
+            return VirtualMouseBehaviour.DISABLED;
+        }
         return VirtualMouseBehaviour.CURSOR_ONLY;
     }
 
