@@ -375,10 +375,14 @@ public class Controlify implements ControlifyApi {
     /**
      * The saved controller if it is connected, otherwise any connected controller,
      * so a stale saved controller never leaves the connected pads unused.
+     * A saved empty uid is the player's choice of mouse and keyboard and selects nothing.
      */
     private Optional<ControllerEntity> pickAvailableController() {
         Collection<ControllerEntity> connected = controllerManager.getConnectedControllers();
         String savedUid = config().currentControllerUid();
+        if ("".equals(savedUid)) {
+            return Optional.empty();
+        }
         return connected.stream()
                 .filter(c -> c.uid().equals(savedUid))
                 .findAny()
