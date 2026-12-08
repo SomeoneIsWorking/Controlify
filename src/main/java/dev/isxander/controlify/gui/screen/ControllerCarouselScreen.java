@@ -390,8 +390,9 @@ public class ControllerCarouselScreen extends Screen implements ScreenController
             if (!isCurrentlyUsed()) {
                 Controlify.instance().setCurrentController(controller, true);
             } else {
+                // An empty uid saves the player's choice of mouse and keyboard; setCurrentController saves it.
+                Controlify.instance().config().setCurrentControllerUid("");
                 Controlify.instance().setCurrentController(null, true);
-                Controlify.instance().config().setCurrentControllerUid(null);
             }
             updateUseStopUsingButton();
         }
