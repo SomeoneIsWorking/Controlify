@@ -276,27 +276,8 @@ public class Controlify implements ControlifyApi {
             CUtil.LOGGER.log("No controllers found.");
         }
 
-        // if no controller is currently selected, pick one
         if (getCurrentController().isEmpty()) {
-            if(config().currentControllerUid() == null) {
-                // The user hasn't selected a controller yet.
-                // We'll pick one automatically.
-                Optional<ControllerEntity> preferredController = controllerManager.getConnectedControllers()
-                        .stream()
-                        .findAny();
-
-                this.setCurrentController(preferredController.orElse(null), false);
-            }
-            else {
-                // The user has selected a preferred controller, or wants to use mouse+kbd (i.e. empty string in currentControllerUid()).
-                // Respect their choice.
-                Optional<ControllerEntity> preferredController = controllerManager.getConnectedControllers()
-                        .stream()
-                        .filter(c -> c.uid().equals(config().currentControllerUid()))
-                        .findAny();
-
-                this.setCurrentController(preferredController.orElse(null), false);
-            }
+            this.setCurrentController(pickAvailableController().orElse(null), false);
         }
 
         config().saveIfDirty();
@@ -368,9 +349,8 @@ public class Controlify implements ControlifyApi {
      * @param hotplugged if this was a result of hotplugging
      */
     private void onControllerAdded(ControllerEntity controller, boolean hotplugged) {
-        // Only auto-select a newly plugged-in controller if it's the preferred one, or if the user hasn't set one yet.
-        if (hotplugged && getCurrentController().isEmpty() && (config().currentControllerUid() == null || controller.uid().equals(config().currentControllerUid()))) {
-            this.setCurrentController(controller, true);
+        if (hotplugged && getCurrentController().isEmpty()) {
+            this.setCurrentController(pickAvailableController().orElse(null), true);
         }
 
         if (hotplugged) {
@@ -390,6 +370,19 @@ public class Controlify implements ControlifyApi {
             config().saveIfDirty();
         }
 
+    }
+
+    /**
+     * The saved controller if it is connected, otherwise any connected controller,
+     * so a stale saved controller never leaves the connected pads unused.
+     */
+    private Optional<ControllerEntity> pickAvailableController() {
+        Collection<ControllerEntity> connected = controllerManager.getConnectedControllers();
+        String savedUid = config().currentControllerUid();
+        return connected.stream()
+                .filter(c -> c.uid().equals(savedUid))
+                .findAny()
+                .or(() -> connected.stream().findAny());
     }
 
     /**
